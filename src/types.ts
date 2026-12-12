@@ -1,5 +1,4 @@
 export type Result = 'win' | 'draw' | 'loss'
-export type SpeedMode = '1x' | '5x' | '20x' | 'turbo'
 export type PlayMode = 'idle' | 'human'
 
 export interface LogicChip {
@@ -33,6 +32,8 @@ export interface SaveData {
   version: 1
   credits: number
   memorySlots: number
+  autoPlayLevel: number
+  opponentId: string
   unlockedChips: string[]
   activeRules: string[]
   stats: GameStats

@@ -8,12 +8,14 @@ export function createDefaultSave(): SaveData {
     version: 1,
     credits: 160,
     memorySlots: 2,
+    autoPlayLevel: 0,
+    opponentId: 'random',
     unlockedChips: [],
     activeRules: [],
     stats: { wins: 0, draws: 0, losses: 0 },
     matches: [],
     lastActiveTimestamp: Date.now(),
-    averageCreditsPerSecond: 0.08,
+    averageCreditsPerSecond: 0,
   }
 }
 
@@ -28,6 +30,8 @@ function validateSave(value: unknown): SaveData {
   return {
     ...createDefaultSave(),
     ...data,
+    autoPlayLevel: Math.max(0, Math.min(4, Math.floor(Number(data.autoPlayLevel) || 0))),
+    opponentId: typeof data.opponentId === 'string' ? data.opponentId : 'random',
     stats: {
       wins: Number(data.stats.wins) || 0,
       draws: Number(data.stats.draws) || 0,
@@ -71,7 +75,8 @@ export function decodeSave(encoded: string): SaveData {
 
 export function getOfflineEarnings(data: SaveData, now = Date.now()): { seconds: number; credits: number } {
   const seconds = Math.min(8 * 60 * 60, Math.max(0, (now - data.lastActiveTimestamp) / 1000))
-  return { seconds, credits: Math.floor(seconds * data.averageCreditsPerSecond) }
+  const credits = data.autoPlayLevel > 0 ? Math.floor(seconds * data.averageCreditsPerSecond) : 0
+  return { seconds, credits }
 }
 
 export function resetSave(): void {

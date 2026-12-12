@@ -2,24 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, type Square } from 'chess.js'
 import {
   AudioLines, BatteryCharging, Bot, ChevronDown, ChevronUp, CircleHelp, Cpu,
-  Download, FileClock, History, Layers3, Pause, Play, Plus, RotateCcw, Save,
-  ShoppingCart, Sparkles, Volume2, VolumeX, X,
+  Download, FileClock, History, Layers3, MousePointerClick, Play, Plus,
+  RotateCcw, Save, ShoppingCart, Sparkles, Timer, Volume2, VolumeX, X,
 } from 'lucide-react'
 import { chooseBotMove, getChip, logicChips } from './ruleEngine'
 import { chooseOpponentMove, opponents } from './opponents'
 import { createDefaultSave, decodeSave, encodeSave, getOfflineEarnings, loadSave, resetSave, saveGame } from './saveManager'
 import { playSound } from './soundEffects'
-import type { MatchRecord, PlayMode, Result, SaveData, SpeedMode, ThoughtEntry } from './types'
+import type { MatchRecord, PlayMode, Result, SaveData, ThoughtEntry } from './types'
 import './App.css'
 
 const pieceGlyph: Record<string, string> = {
   wk: '♔', wq: '♕', wr: '♖', wb: '♗', wn: '♘', wp: '♙',
   bk: '♚', bq: '♛', br: '♜', bb: '♝', bn: '♞', bp: '♟',
 }
-const speeds: { id: SpeedMode; label: string }[] = [
-  { id: '1x', label: '1×' }, { id: '5x', label: '5×' }, { id: '20x', label: '20×' }, { id: 'turbo', label: 'TURBO' },
-]
-const timeBySpeed: Record<SpeedMode, number> = { '1x': 1050, '5x': 240, '20x': 85, turbo: 2500 }
+const autoPlayCosts = [120, 280, 650, 1400] as const
+const autoPlayIntervals = [0, 12, 8, 5, 3] as const
 
 function formatNumber(number: number): string {
   return Math.floor(number).toLocaleString('en-US')
@@ -48,11 +46,15 @@ function outcome(game: Chess, botColor: 'w' | 'b' = 'w'): Result {
   return game.turn() === botColor ? 'loss' : 'win'
 }
 
-function rollingCreditsPerSecond(matches: MatchRecord[]): number {
-  const recent = matches.slice(0, 10)
-  if (!recent.length) return 0.08
-  const averagePayout = recent.reduce((sum, match) => sum + match.credits, 0) / recent.length
-  return Math.max(0.01, Math.min(0.8, averagePayout / 120))
+function rollingCreditsPerSecond(matches: MatchRecord[], opponentPayout: number, autoPlayLevel: number): number {
+  if (autoPlayLevel <= 0) return 0
+  const recent = matches.filter((match) => match.opponent !== 'YOU (TEST)').slice(0, 10)
+  const recordedCredits = recent.reduce((sum, match) => sum + match.credits, 0)
+  const recordedMoves = recent.reduce((sum, match) => sum + match.moves, 0)
+  const priorMatches = 3
+  const expectedCreditsPerMatch = opponentPayout * (0.85 * 0.25 + 0.077 + 0.073 * 0.1)
+  const creditsPerMove = (recordedCredits + expectedCreditsPerMatch * priorMatches) / (recordedMoves + 120 * priorMatches)
+  return Math.max(0, creditsPerMove / autoPlayIntervals[autoPlayLevel])
 }
 
 function RobotAvatar({ level }: { level: number }) {
@@ -130,15 +132,14 @@ function App() {
   const [save, setSave] = useState<SaveData>(bootstrap.data)
   const [fen, setFen] = useState(() => new Chess().fen())
   const gameRef = useRef<Chess>(new Chess())
-  const [speed, setSpeed] = useState<SpeedMode>('1x')
-  const [opponentId, setOpponentId] = useState('random')
+  const opponentId = save.opponentId
   const [mode, setMode] = useState<PlayMode>('idle')
   const [humanColor, setHumanColor] = useState<'w' | 'b'>('w')
   const [selected, setSelected] = useState<string | null>(null)
   const [lastMove, setLastMove] = useState<string[]>([])
   const [thoughts, setThoughts] = useState<ThoughtEntry[]>([])
   const [turnCount, setTurnCount] = useState(0)
-  const [showOffline, setShowOffline] = useState(bootstrap.offline.seconds >= 60)
+  const [showOffline, setShowOffline] = useState(bootstrap.offline.credits > 0)
   const [showSave, setShowSave] = useState(false)
   const [historyRecord, setHistoryRecord] = useState<MatchRecord | null>(null)
   const [saveText, setSaveText] = useState('')
@@ -156,10 +157,17 @@ function App() {
   const currentGame = useMemo(() => new Chess(fen), [fen])
   const gameMoves = currentGame.moves({ verbose: true })
   const targets = selected ? gameMoves.filter((move) => move.from === selected).map((move) => move.to) : []
+  const humanTurn = mode === 'human' && currentGame.turn() === humanColor
+  const matchComplete = currentGame.isGameOver() || currentGame.history().length >= 180
+  const nextMoveLabel = humanTurn ? 'YOUR MOVE REQUIRED' : mode === 'human' ? 'PLAY BOT RESPONSE' : 'PLAY NEXT MOVE'
   const totalGames = save.stats.wins + save.stats.draws + save.stats.losses
   const winRate = totalGames ? Math.round((save.stats.wins / totalGames) * 100) : 0
   const robotLevel = Math.min(4, Math.floor(save.unlockedChips.length / 3) + Math.max(0, save.memorySlots - 2))
-  const clockLabel = mode === 'human' ? 'TEST SESSION' : speed === 'turbo' ? 'BATCH RUN' : `${speed} SIM`
+  const clockLabel = mode === 'human'
+    ? 'TEST SESSION'
+    : save.autoPlayLevel > 0
+      ? `AUTO-PRESS · ${autoPlayIntervals[save.autoPlayLevel]} SEC / MOVE`
+      : 'MANUAL STEP · CLICK TO PLAY'
 
   useEffect(() => {
     saveGame(save)
@@ -188,15 +196,15 @@ function App() {
       const matches = [record, ...previous.matches].slice(0, 50)
       return {
         ...previous, credits: previous.credits + credits, stats, matches,
-        averageCreditsPerSecond: rollingCreditsPerSecond(matches),
+        averageCreditsPerSecond: rollingCreditsPerSecond(matches, activeOpponent.payout, save.autoPlayLevel),
       }
     })
     return record
-  }, [])
+  }, [activeOpponent.payout, save.autoPlayLevel])
 
   const finishGame = useCallback((game: Chess, testMode: boolean) => {
     const result = outcome(game, testMode ? (humanColor === 'w' ? 'b' : 'w') : 'w')
-    const basePayout = result === 'win' ? activeOpponent.payout * (speed === '20x' ? 1.3 : speed === '5x' ? 1.15 : 1) : result === 'draw' ? activeOpponent.payout * 0.25 : activeOpponent.payout * 0.1
+    const basePayout = result === 'win' ? activeOpponent.payout : result === 'draw' ? activeOpponent.payout * 0.25 : activeOpponent.payout * 0.1
     const earned = testMode ? 0 : Math.floor(basePayout * (styleBonus.current ? 1.25 : 1))
     const label = testMode ? 'YOU (TEST)' : activeOpponent.name
     pushRecord(game, result, earned, label, true)
@@ -217,90 +225,40 @@ function App() {
       setLastMove([])
       setPosition(fresh)
     }, 1200)
-  }, [activeOpponent, addThought, humanColor, muted, pushRecord, setPosition, speed])
+  }, [activeOpponent, addThought, humanColor, muted, pushRecord, setPosition])
 
-  const runTurboBatch = useCallback(() => {
-    const newRecords: MatchRecord[] = []
-    let statsDelta = { wins: 0, draws: 0, losses: 0 }
-    let creditsEarned = 0
-    let finalGame = new Chess()
-    let finalThought: ThoughtEntry[] = []
-    for (let gameNumber = 0; gameNumber < 5; gameNumber += 1) {
-      const game = new Chess()
-      let bonused = false
-      for (let ply = 0; ply < 180 && !game.isGameOver(); ply += 1) {
-        if (game.turn() === 'w') {
-          const choice = chooseBotMove(game, save.activeRules)
-          game.move(choice.move)
-          if (choice.ruleId === 'bongcloud' && choice.move === 'Ke2') bonused = true
-          const ruleName = choice.ruleId === 'random'
-            ? 'Random fallback'
-            : `Rule #${save.activeRules.indexOf(choice.ruleId) + 1} · ${getChip(choice.ruleId)?.name ?? choice.ruleId}`
-          finalThought.push({ id: entryId.current++, turn: game.history().length, rule: ruleName, san: choice.move })
-        } else {
-          game.move(chooseOpponentMove(game, opponentId))
-        }
+  const advanceOneMove = useCallback(() => {
+    const game = gameRef.current
+    if (!game || game.isGameOver() || game.history().length >= 180) return
+    if (mode === 'human' && game.turn() === humanColor) return
+    if (game.turn() === 'w' || mode === 'human') {
+      const choice = chooseBotMove(game, save.activeRules)
+      game.move(choice.move)
+      const ruleName = choice.ruleId === 'random'
+        ? 'Random fallback'
+        : `Rule #${save.activeRules.indexOf(choice.ruleId) + 1} · ${getChip(choice.ruleId)?.name ?? choice.ruleId}`
+      addThought(ruleName, choice.move)
+      if (choice.ruleId === 'bongcloud' && choice.move === 'Ke2') styleBonus.current = true
+      if (!muted) {
+        playSound('move')
+        if (choice.ruleId !== 'random') playSound('rule')
       }
-      const result = outcome(game)
-      const base = result === 'win' ? activeOpponent.payout * 1.15 : result === 'draw' ? activeOpponent.payout * 0.25 : activeOpponent.payout * 0.1
-      const earned = Math.floor(base * (bonused ? 1.25 : 1))
-      creditsEarned += earned
-      statsDelta[result === 'win' ? 'wins' : result === 'draw' ? 'draws' : 'losses'] += 1
-      newRecords.push(makeRecord(game, activeOpponent.name, result, earned))
-      finalGame = game
+    } else {
+      const reply = chooseOpponentMove(game, opponentId)
+      game.move({ from: reply.from, to: reply.to, promotion: reply.promotion })
+      addThought(activeOpponent.name, reply.san, 'opponent reply')
+      if (!muted) playSound('move')
     }
-    setSave((previous) => {
-      const matches = [...newRecords.reverse(), ...previous.matches].slice(0, 50)
-      return {
-        ...previous,
-        credits: previous.credits + creditsEarned,
-        stats: {
-          wins: previous.stats.wins + statsDelta.wins,
-          draws: previous.stats.draws + statsDelta.draws,
-          losses: previous.stats.losses + statsDelta.losses,
-        },
-        matches,
-        averageCreditsPerSecond: rollingCreditsPerSecond(matches),
-      }
-    })
-    setPosition(finalGame)
-    setThoughts(finalThought.slice(-12).map((entry) => ({ ...entry, rule: `BATCH · ${entry.rule}` })))
-    setTurnCount((count) => count + 5)
-  }, [activeOpponent, opponentId, save.activeRules, setPosition])
+    setTurnCount((count) => count + 1)
+    setPosition(game)
+    if (game.isGameOver() || game.history().length >= 180) finishGame(game, mode === 'human')
+  }, [activeOpponent.name, addThought, finishGame, humanColor, mode, muted, opponentId, save.activeRules, setPosition])
 
   useEffect(() => {
-    if (mode === 'idle' && speed === 'turbo') {
-      const timer = window.setInterval(runTurboBatch, timeBySpeed.turbo)
-      return () => window.clearInterval(timer)
-    }
-    const timer = window.setInterval(() => {
-      const game = gameRef.current
-      if (!game || game.isGameOver()) return
-      if (mode === 'human' && game.turn() === humanColor) return
-      if (game.turn() === 'w' || mode === 'human') {
-        const choice = chooseBotMove(game, save.activeRules)
-        game.move(choice.move)
-        const ruleName = choice.ruleId === 'random'
-          ? 'Random fallback'
-          : `Rule #${save.activeRules.indexOf(choice.ruleId) + 1} · ${getChip(choice.ruleId)?.name ?? choice.ruleId}`
-        addThought(ruleName, choice.move)
-        if (choice.ruleId === 'bongcloud' && choice.move === 'Ke2') styleBonus.current = true
-        if (!muted) {
-          playSound('move')
-          if (choice.ruleId !== 'random') playSound('rule')
-        }
-      } else {
-        const reply = chooseOpponentMove(game, opponentId)
-        game.move({ from: reply.from, to: reply.to, promotion: reply.promotion })
-        addThought(activeOpponent.name, reply.san, 'opponent reply')
-        if (!muted) playSound('move')
-      }
-      setTurnCount((count) => count + 1)
-      setPosition(game)
-      if (game.isGameOver() || game.history().length >= 180) finishGame(game, mode === 'human')
-    }, timeBySpeed[speed])
+    if (mode !== 'idle' || save.autoPlayLevel === 0) return
+    const timer = window.setInterval(advanceOneMove, autoPlayIntervals[save.autoPlayLevel] * 1000)
     return () => window.clearInterval(timer)
-  }, [activeOpponent, addThought, finishGame, humanColor, mode, muted, opponentId, runTurboBatch, save.activeRules, setPosition, speed])
+  }, [advanceOneMove, mode, save.autoPlayLevel])
 
   useEffect(() => () => {
     if (finishTimer.current) window.clearTimeout(finishTimer.current)
@@ -315,7 +273,7 @@ function App() {
       addThought('YOU (TEST)', played.san, 'human override')
       setSelected(null)
       setPosition(game)
-      if (game.isGameOver()) finishGame(game, true)
+      if (game.isGameOver() || game.history().length >= 180) finishGame(game, true)
     } catch {
       setSelected(null)
     }
@@ -379,6 +337,35 @@ function App() {
     setSave((previous) => ({ ...previous, credits: previous.credits - cost, memorySlots: previous.memorySlots + 1 }))
     if (!muted) playSound('purchase')
     setNotice(`Memory expanded to ${save.memorySlots + 1} priority slots.`)
+  }
+
+  const upgradeAutoPlay = () => {
+    const level = save.autoPlayLevel
+    if (level >= autoPlayCosts.length) return
+    const cost = autoPlayCosts[level]
+    if (save.credits < cost) {
+      setNotice(`Auto-play relay upgrade costs ${cost} CC.`)
+      return
+    }
+    const nextLevel = level + 1
+    setSave((previous) => ({
+      ...previous,
+      credits: previous.credits - cost,
+      autoPlayLevel: nextLevel,
+      averageCreditsPerSecond: rollingCreditsPerSecond(previous.matches, activeOpponent.payout, nextLevel),
+    }))
+    if (!muted) playSound('purchase')
+    setNotice(`Auto-press relay installed. One move will play every ${autoPlayIntervals[nextLevel]} seconds.`)
+  }
+
+  const changeOpponent = (id: string) => {
+    const opponent = opponents.find((item) => item.id === id)
+    if (!opponent) return
+    setSave((previous) => ({
+      ...previous,
+      opponentId: id,
+      averageCreditsPerSecond: rollingCreditsPerSecond(previous.matches, opponent.payout, previous.autoPlayLevel),
+    }))
   }
 
   const addRule = (id: string) => {
@@ -495,12 +482,15 @@ function App() {
           </div>
           <div className="board-meta"><span><span className="tiny-dot green" /> {clockLabel}</span><span>PLY <b>{turnCount.toString().padStart(3, '0')}</b></span></div>
           <ChessBoard fen={fen} selected={selected} targets={targets} lastMove={lastMove} flipped={mode === 'human' && humanColor === 'b'} onSquareClick={handleSquareClick} />
-          <div className="arena-controls">
-            <div className="speed-control"><span>SPEED</span>{speeds.map((item) => (
-              <button key={item.id} className={speed === item.id ? 'selected-speed' : ''} onClick={() => setSpeed(item.id)}>{item.label}</button>
-            ))}</div>
-            <button className={`pause-control ${mode === 'human' ? 'test-active' : ''}`} onClick={mode === 'human' ? resumeIdle : startTest}>
-              {mode === 'human' ? <><Pause size={13} /> RESUME FARM</> : <><Play size={13} fill="currentColor" /> TEST BOT</>}
+          <div className="move-action-wrap">
+            <button className="next-move-button" onClick={advanceOneMove} disabled={humanTurn || matchComplete} aria-label={nextMoveLabel}>
+              <span className="next-move-icon"><MousePointerClick size={23} /></span>
+              <span className="next-move-copy"><b>{matchComplete ? 'MATCH COMPLETE' : nextMoveLabel}</b><small>
+                {humanTurn ? 'MAKE YOUR MOVE ON THE BOARD' : save.autoPlayLevel > 0 && mode === 'idle'
+                  ? `AUTO-PRESS ACTIVE · ${autoPlayIntervals[save.autoPlayLevel]} SECOND INTERVAL`
+                  : mode === 'human' ? 'BOT WILL PLAY ONE MOVE' : 'ONE MOVE PER PRESS · SLOW TRAINING MODE'}
+              </small></span>
+              <Play size={21} fill="currentColor" />
             </button>
           </div>
           <div className="test-controls">
@@ -581,7 +571,7 @@ function App() {
             <div className="subsection-title"><span>SPARRING OPPONENT</span><span className="tiny-dot amber" /> <small>SELECT TIER</small></div>
             <div className="opponent-select-wrap">
               <span className="opponent-select-icon" style={{ color: activeOpponent.color }}>◈</span>
-              <select value={opponentId} onChange={(event) => setOpponentId(event.target.value)} aria-label="Sparring opponent">
+              <select value={opponentId} onChange={(event) => changeOpponent(event.target.value)} aria-label="Sparring opponent">
                 {opponents.map((opponent) => <option value={opponent.id} key={opponent.id}>LVL {opponent.level} · {opponent.name}</option>)}
               </select>
               <ChevronDown size={15} />
@@ -606,6 +596,18 @@ function App() {
                 <div className="hardware-icon"><Layers3 size={17} /></div><div className="hardware-copy"><b>EXPAND MEMORY</b><small>+1 PRIORITY SLOT · MAX 8</small></div>
                 <button disabled={save.memorySlots >= 8 || save.credits < 220 * (save.memorySlots - 1)} onClick={upgradeMemory}>{save.memorySlots >= 8 ? 'MAX' : <><Plus size={12} /> {220 * (save.memorySlots - 1)}</>}</button>
               </div>
+              <div className="hardware-card autoplay-card">
+                <div className="hardware-icon"><Timer size={17} /></div>
+                <div className="hardware-copy"><b>AUTO-PRESS RELAY · MK.{save.autoPlayLevel}</b><small>{save.autoPlayLevel === 0 ? 'UNLOCKS ONE MOVE EVERY 12 SEC' : save.autoPlayLevel >= 4 ? 'MAX OUTPUT · 1 MOVE EVERY 3 SEC' : `ONE MOVE EVERY ${autoPlayIntervals[save.autoPlayLevel]} SEC`}</small></div>
+                <button disabled={save.autoPlayLevel >= 4 || save.credits < autoPlayCosts[save.autoPlayLevel]} onClick={upgradeAutoPlay}>
+                  {save.autoPlayLevel >= 4 ? 'MAX' : <><Plus size={12} /> {autoPlayCosts[save.autoPlayLevel]}</>}
+                </button>
+              </div>
+              <div className="autoplay-footnote">
+                {save.autoPlayLevel === 0
+                  ? 'Manual play only · no offline credits until the relay is installed.'
+                  : `Offline rate: about ${save.averageCreditsPerSecond.toFixed(3)} CC/sec at this opponent tier.`}
+              </div>
             </div>
           ) : (
             <div className="match-history-list">
@@ -629,7 +631,7 @@ function App() {
 
       {showOffline && <div className="modal-backdrop" onClick={() => setShowOffline(false)}><div className="modal offline-modal" onClick={(event) => event.stopPropagation()}>
         <div className="modal-kicker"><span className="tiny-dot green" /> SYSTEM REPORT · RECOVERED</div><h2>OFFLINE TRAINING<br /><em>COMPLETE</em></h2>
-        <p>While you were away, UNIT-01 kept running chess simulations in the lab.</p>
+        <p>Auto-press replayed moves at your installed relay cadence. Offline rewards use that pace and stop after 8 hours.</p>
         <div className="offline-stats"><div><small>TIME AWAY</small><b>{Math.floor(bootstrap.offline.seconds / 3600)}h {Math.floor((bootstrap.offline.seconds % 3600) / 60)}m</b></div><div><small>TRAINING CREDITS</small><b className="green-text">+{formatNumber(bootstrap.offline.credits)} CC</b></div></div>
         <div className="modal-footer"><span>OFFLINE PROGRESS CAPPED AT 8 HOURS</span><button className="primary-button" onClick={() => setShowOffline(false)}>ACKNOWLEDGE <ChevronUp size={14} /></button></div>
       </div></div>}
