@@ -524,7 +524,6 @@ function App() {
         </div>
         <div className="unit-identity"><span className="status-light" /> UNIT-01 <span className="muted">//</span> MK. {Math.max(1, robotLevel + 1)} <span className="status-tag">ONLINE</span></div>
         <div className="top-stats">
-          <div className="credit-readout"><span className="cc-mark">₡</span><strong>{formatNumber(save.credits)}</strong><small>COMPUTE CREDITS</small></div>
           <div className="stat-divider" />
           <div className="win-readout"><strong>{winRate}<small>%</small></strong><small>WIN RATE</small></div>
           <div className="wld-readout"><span className="win-text">W {save.stats.wins}</span><span className="draw-text">D {save.stats.draws}</span><span className="loss-text">L {save.stats.losses}</span></div>
@@ -533,6 +532,7 @@ function App() {
       </header>
 
       <div className="subbar">
+        <div className="credit-readout"><span className="cc-mark">₡</span><strong>{formatNumber(save.credits)}</strong><small>COMPUTE CREDITS</small></div>
         <div><span className="sub-icon"><Cpu size={13} /></span> LAB FLOOR <span className="slash">/</span> TRAINING BAY <span className="slash">/</span> <b>{mode === 'human' ? 'TESTING SESSION' : 'AUTONOMOUS TRAINING'}</b></div>
         <div className="system-readout"><span>SYS TEMP</span><b>34°C</b><span className="temp-meter"><i /></span><span>UPTIME</span><b>∞</b></div>
       </div>
