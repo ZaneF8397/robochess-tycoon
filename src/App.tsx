@@ -524,6 +524,7 @@ function App() {
         </div>
         <div className="unit-identity"><span className="status-light" /> UNIT-01 <span className="muted">//</span> MK. {Math.max(1, robotLevel + 1)} <span className="status-tag">ONLINE</span></div>
         <div className="top-stats">
+          <div className="credit-readout"><span className="cc-mark">₡</span><strong>{formatNumber(save.credits)}</strong><small>COMPUTE CREDITS</small></div>
           <div className="stat-divider" />
           <div className="win-readout"><strong>{winRate}<small>%</small></strong><small>WIN RATE</small></div>
           <div className="wld-readout"><span className="win-text">W {save.stats.wins}</span><span className="draw-text">D {save.stats.draws}</span><span className="loss-text">L {save.stats.losses}</span></div>
@@ -532,7 +533,6 @@ function App() {
       </header>
 
       <div className="subbar">
-        <div className="credit-readout"><span className="cc-mark">₡</span><strong>{formatNumber(save.credits)}</strong><small>COMPUTE CREDITS</small></div>
         <div><span className="sub-icon"><Cpu size={13} /></span> LAB FLOOR <span className="slash">/</span> TRAINING BAY <span className="slash">/</span> <b>{mode === 'human' ? 'TESTING SESSION' : 'AUTONOMOUS TRAINING'}</b></div>
         <div className="system-readout"><span>SYS TEMP</span><b>34°C</b><span className="temp-meter"><i /></span><span>UPTIME</span><b>∞</b></div>
       </div>
@@ -604,7 +604,7 @@ function App() {
 
         <section className="panel motherboard-panel">
           <div className="panel-heading">
-            <div className="heading-title"><span className="section-index">02</span><div><h2>BOT MOTHERBOARD</h2><p>PRIORITY RULE STACK</p></div></div>
+            <div className="heading-title"><span className="section-index">03</span><div><h2>BOT MOTHERBOARD</h2><p>PRIORITY RULE STACK</p></div></div>
             <span className="board-status"><i /> {mode === 'human' ? 'LIVE TEST' : 'EDITABLE'}</span>
           </div>
           <div className="motherboard">
@@ -647,7 +647,7 @@ function App() {
 
         <aside className="panel shop-panel">
           <div className="panel-heading shop-heading">
-            <div className="heading-title"><span className="section-index">03</span><div><h2>UPGRADE BAY</h2><p>CHIPS · HARDWARE · DATA</p></div></div>
+            <div className="heading-title"><span className="section-index">02</span><div><h2>UPGRADE BAY</h2><p>CHIPS · HARDWARE · DATA</p></div></div>
             <span className="cart-count"><ShoppingCart size={15} /> {save.unlockedChips.length}</span>
           </div>
           <div className="opponent-picker">
