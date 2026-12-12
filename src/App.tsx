@@ -14,7 +14,7 @@ import './App.css'
 
 const pieceGlyph: Record<string, string> = {
   wk: '♔', wq: '♕', wr: '♖', wb: '♗', wn: '♘', wp: '♙',
-  bk: '♚', bq: '♛', br: '♜', bb: '♝', bn: '♞', bp: '♟',
+  bk: '♚', bq: '♛', br: '♜', bb: '♝', bn: '♞', bp: '♟\uFE0E',
 }
 const autoPlayCosts = [250, 1000, 4000, 16000] as const
 const autoPlayIntervals = [0, 12, 8, 5, 3] as const
