@@ -549,18 +549,6 @@ function App() {
               <ChessBoard fen={fen} selected={selected} targets={targets} lastMove={lastMove} flipped={mode === 'human' && humanColor === 'b'} onSquareClick={handleSquareClick} />
             </div>
             <aside className="arena-side-column">
-              <div className="move-action-wrap">
-                <button className="next-move-button" onClick={() => advanceOneMove('manual')} disabled={humanTurn || matchComplete} aria-label={nextMoveLabel}>
-                  <span className="next-move-icon"><MousePointerClick size={23} /></span>
-                  <span className="next-move-copy"><b>{matchComplete ? 'MATCH COMPLETE' : nextMoveLabel}</b><small>
-                    {humanTurn ? 'MAKE YOUR MOVE ON THE BOARD' : save.autoPlayLevel > 0 && mode === 'idle'
-                      ? `AUTO-PRESS · ${autoPlayIntervals[save.autoPlayLevel]} SEC · MANUAL PRESS EARNS +1 CC`
-                      : mode === 'human' ? 'BOT MOVE · EARN +1 CC PER PRESS' : 'ONE MOVE PER PRESS · EARN +1 CC'}
-                  </small></span>
-                  <Play size={21} fill="currentColor" />
-                </button>
-                {moveRewardCount > 0 && <span key={moveRewardCount} className="move-reward-pop" role="status" aria-live="polite">+1 CC <Sparkles size={14} /></span>}
-              </div>
               <div className="game-guide-card">
                 <div className="guide-kicker"><Bot size={14} /> ROBOCHESS TYCOON</div>
                 <h3>BUILD A BETTER BOT</h3>
@@ -573,6 +561,18 @@ function App() {
                   <li><span>03</span>Unlock tougher opponents for larger match rewards.</li>
                 </ol>
                 <div className="guide-tip"><Sparkles size={13} /> Automation and offline training are upgradeable.</div>
+              </div>
+              <div className="move-action-wrap">
+                <button className="next-move-button" onClick={() => advanceOneMove('manual')} disabled={humanTurn || matchComplete} aria-label={nextMoveLabel}>
+                  <span className="next-move-icon"><MousePointerClick size={23} /></span>
+                  <span className="next-move-copy"><b>{matchComplete ? 'MATCH COMPLETE' : nextMoveLabel}</b><small>
+                    {humanTurn ? 'MAKE YOUR MOVE ON THE BOARD' : save.autoPlayLevel > 0 && mode === 'idle'
+                      ? `AUTO-PRESS · ${autoPlayIntervals[save.autoPlayLevel]} SEC · MANUAL PRESS EARNS +1 CC`
+                      : mode === 'human' ? 'BOT MOVE · EARN +1 CC PER PRESS' : 'ONE MOVE PER PRESS · EARN +1 CC'}
+                  </small></span>
+                  <Play size={21} fill="currentColor" />
+                </button>
+                {moveRewardCount > 0 && <span key={moveRewardCount} className="move-reward-pop" role="status" aria-live="polite">+1 CC <Sparkles size={14} /></span>}
               </div>
             </aside>
           </div>
