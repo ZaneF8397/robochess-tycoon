@@ -16,8 +16,16 @@ const pieceGlyph: Record<string, string> = {
   wk: '♔', wq: '♕', wr: '♖', wb: '♗', wn: '♘', wp: '♙',
   bk: '♚', bq: '♛', br: '♜', bb: '♝', bn: '♞', bp: '♟',
 }
-const autoPlayCosts = [120, 280, 650, 1400] as const
+const autoPlayCosts = [250, 1000, 4000, 16000] as const
 const autoPlayIntervals = [0, 12, 8, 5, 3] as const
+const yieldCoreCosts = [800, 6000, 45000, 350000, 2800000] as const
+const yieldCoreMultipliers = [1, 1.1, 1.25, 1.45, 1.75, 2.15] as const
+const memorySlotsMax = 12
+const chipCategories = [...new Set(logicChips.map((chip) => chip.category))]
+
+function memorySlotCost(currentSlots: number): number {
+  return Math.round(400 * 2.15 ** (currentSlots - 2))
+}
 
 function formatNumber(number: number): string {
   return Math.floor(number).toLocaleString('en-US')
@@ -46,13 +54,13 @@ function outcome(game: Chess, botColor: 'w' | 'b' = 'w'): Result {
   return game.turn() === botColor ? 'loss' : 'win'
 }
 
-function rollingCreditsPerSecond(matches: MatchRecord[], opponentPayout: number, autoPlayLevel: number): number {
+function rollingCreditsPerSecond(matches: MatchRecord[], opponentPayout: number, autoPlayLevel: number, yieldCoreLevel: number): number {
   if (autoPlayLevel <= 0) return 0
   const recent = matches.filter((match) => match.opponent !== 'YOU (TEST)').slice(0, 10)
   const recordedCredits = recent.reduce((sum, match) => sum + match.credits, 0)
   const recordedMoves = recent.reduce((sum, match) => sum + match.moves, 0)
   const priorMatches = 3
-  const expectedCreditsPerMatch = opponentPayout * (0.85 * 0.25 + 0.077 + 0.073 * 0.1)
+  const expectedCreditsPerMatch = opponentPayout * (0.85 * 0.25 + 0.077 + 0.073 * 0.1) * yieldCoreMultipliers[yieldCoreLevel]
   const creditsPerMove = (recordedCredits + expectedCreditsPerMatch * priorMatches) / (recordedMoves + 120 * priorMatches)
   return Math.max(0, creditsPerMove / autoPlayIntervals[autoPlayLevel])
 }
@@ -133,12 +141,14 @@ function App() {
   const [fen, setFen] = useState(() => new Chess().fen())
   const gameRef = useRef<Chess>(new Chess())
   const opponentId = save.opponentId
+  const [opponentPreviewId, setOpponentPreviewId] = useState(save.opponentId)
   const [mode, setMode] = useState<PlayMode>('idle')
   const [humanColor, setHumanColor] = useState<'w' | 'b'>('w')
   const [selected, setSelected] = useState<string | null>(null)
   const [lastMove, setLastMove] = useState<string[]>([])
   const [thoughts, setThoughts] = useState<ThoughtEntry[]>([])
   const [turnCount, setTurnCount] = useState(0)
+  const [moveRewardCount, setMoveRewardCount] = useState(0)
   const [showOffline, setShowOffline] = useState(bootstrap.offline.credits > 0)
   const [showSave, setShowSave] = useState(false)
   const [historyRecord, setHistoryRecord] = useState<MatchRecord | null>(null)
@@ -154,6 +164,8 @@ function App() {
   const styleBonus = useRef(false)
   const selectedChip = useMemo(() => new Set(save.unlockedChips), [save.unlockedChips])
   const activeOpponent = opponents.find((item) => item.id === opponentId) ?? opponents[0]
+  const previewOpponent = opponents.find((item) => item.id === opponentPreviewId) ?? activeOpponent
+  const previewOpponentUnlocked = save.unlockedOpponents.includes(previewOpponent.id)
   const currentGame = useMemo(() => new Chess(fen), [fen])
   const gameMoves = currentGame.moves({ verbose: true })
   const targets = selected ? gameMoves.filter((move) => move.from === selected).map((move) => move.to) : []
@@ -196,16 +208,16 @@ function App() {
       const matches = [record, ...previous.matches].slice(0, 50)
       return {
         ...previous, credits: previous.credits + credits, stats, matches,
-        averageCreditsPerSecond: rollingCreditsPerSecond(matches, activeOpponent.payout, save.autoPlayLevel),
+        averageCreditsPerSecond: rollingCreditsPerSecond(matches, activeOpponent.payout, save.autoPlayLevel, save.yieldCoreLevel),
       }
     })
     return record
-  }, [activeOpponent.payout, save.autoPlayLevel])
+  }, [activeOpponent.payout, save.autoPlayLevel, save.yieldCoreLevel])
 
   const finishGame = useCallback((game: Chess, testMode: boolean) => {
     const result = outcome(game, testMode ? (humanColor === 'w' ? 'b' : 'w') : 'w')
     const basePayout = result === 'win' ? activeOpponent.payout : result === 'draw' ? activeOpponent.payout * 0.25 : activeOpponent.payout * 0.1
-    const earned = testMode ? 0 : Math.floor(basePayout * (styleBonus.current ? 1.25 : 1))
+    const earned = testMode ? 0 : Math.floor(basePayout * (styleBonus.current ? 1.25 : 1) * yieldCoreMultipliers[save.yieldCoreLevel])
     const label = testMode ? 'YOU (TEST)' : activeOpponent.name
     pushRecord(game, result, earned, label, true)
     const resultText = testMode ? `${result.toUpperCase()} · TEST` : `${result.toUpperCase()} · +${earned} CC`
@@ -225,9 +237,9 @@ function App() {
       setLastMove([])
       setPosition(fresh)
     }, 1200)
-  }, [activeOpponent, addThought, humanColor, muted, pushRecord, setPosition])
+  }, [activeOpponent, addThought, humanColor, muted, pushRecord, save.yieldCoreLevel, setPosition])
 
-  const advanceOneMove = useCallback(() => {
+  const advanceOneMove = useCallback((source: 'manual' | 'auto') => {
     const game = gameRef.current
     if (!game || game.isGameOver() || game.history().length >= 180) return
     if (mode === 'human' && game.turn() === humanColor) return
@@ -250,13 +262,17 @@ function App() {
       if (!muted) playSound('move')
     }
     setTurnCount((count) => count + 1)
+    if (source === 'manual') {
+      setSave((previous) => ({ ...previous, credits: previous.credits + 1 }))
+      setMoveRewardCount((count) => count + 1)
+    }
     setPosition(game)
     if (game.isGameOver() || game.history().length >= 180) finishGame(game, mode === 'human')
   }, [activeOpponent.name, addThought, finishGame, humanColor, mode, muted, opponentId, save.activeRules, setPosition])
 
   useEffect(() => {
     if (mode !== 'idle' || save.autoPlayLevel === 0) return
-    const timer = window.setInterval(advanceOneMove, autoPlayIntervals[save.autoPlayLevel] * 1000)
+    const timer = window.setInterval(() => advanceOneMove('auto'), autoPlayIntervals[save.autoPlayLevel] * 1000)
     return () => window.clearInterval(timer)
   }, [advanceOneMove, mode, save.autoPlayLevel])
 
@@ -328,8 +344,8 @@ function App() {
   }
 
   const upgradeMemory = () => {
-    const cost = 220 * (save.memorySlots - 1)
-    if (save.memorySlots >= 8) return
+    const cost = memorySlotCost(save.memorySlots)
+    if (save.memorySlots >= memorySlotsMax) return
     if (save.credits < cost) {
       setNotice(`Memory expansion costs ${cost} CC.`)
       return
@@ -352,22 +368,67 @@ function App() {
       ...previous,
       credits: previous.credits - cost,
       autoPlayLevel: nextLevel,
-      averageCreditsPerSecond: rollingCreditsPerSecond(previous.matches, activeOpponent.payout, nextLevel),
+      averageCreditsPerSecond: rollingCreditsPerSecond(previous.matches, activeOpponent.payout, nextLevel, previous.yieldCoreLevel),
     }))
     if (!muted) playSound('purchase')
     setNotice(`Auto-press relay installed. One move will play every ${autoPlayIntervals[nextLevel]} seconds.`)
   }
 
+  const upgradeYieldCore = () => {
+    const level = save.yieldCoreLevel
+    if (level >= yieldCoreCosts.length) return
+    const cost = yieldCoreCosts[level]
+    if (save.credits < cost) {
+      setNotice(`Yield Core MK.${level + 1} costs ${formatNumber(cost)} CC.`)
+      return
+    }
+    const nextLevel = level + 1
+    setSave((previous) => ({
+      ...previous,
+      credits: previous.credits - cost,
+      yieldCoreLevel: nextLevel,
+      averageCreditsPerSecond: rollingCreditsPerSecond(previous.matches, activeOpponent.payout, previous.autoPlayLevel, nextLevel),
+    }))
+    if (!muted) playSound('purchase')
+    setNotice(`Yield Core MK.${nextLevel} online · match payouts increased.`)
+  }
+
   const changeOpponent = (id: string) => {
     const opponent = opponents.find((item) => item.id === id)
-    if (!opponent) return
+    if (!opponent || !save.unlockedOpponents.includes(id)) return
+    setOpponentPreviewId(id)
     setSave((previous) => ({
       ...previous,
       opponentId: id,
-      averageCreditsPerSecond: rollingCreditsPerSecond(previous.matches, opponent.payout, previous.autoPlayLevel),
+      averageCreditsPerSecond: rollingCreditsPerSecond(previous.matches, opponent.payout, previous.autoPlayLevel, previous.yieldCoreLevel),
     }))
   }
 
+  const unlockOrSelectOpponent = () => {
+    if (previewOpponentUnlocked) {
+      if (previewOpponent.id !== save.opponentId) {
+        changeOpponent(previewOpponent.id)
+        setNotice(`${previewOpponent.name} selected for training.`)
+      }
+      return
+    }
+    if (save.credits < previewOpponent.unlockCost) {
+      setNotice(`${previewOpponent.name} requires ${formatNumber(previewOpponent.unlockCost)} CC to unlock.`)
+      return
+    }
+    setSave((previous) => ({
+      ...previous,
+      credits: previous.credits - previewOpponent.unlockCost,
+      opponentId: previewOpponent.id,
+      unlockedOpponents: [...previous.unlockedOpponents, previewOpponent.id],
+      averageCreditsPerSecond: rollingCreditsPerSecond(
+        previous.matches, previewOpponent.payout, previous.autoPlayLevel, previous.yieldCoreLevel,
+      ),
+    }))
+    setOpponentPreviewId(previewOpponent.id)
+    if (!muted) playSound('purchase')
+    setNotice(`${previewOpponent.name} unlocked and assigned to the training bay.`)
+  }
   const addRule = (id: string) => {
     if (save.activeRules.includes(id)) {
       setSave((previous) => ({ ...previous, activeRules: previous.activeRules.filter((rule) => rule !== id) }))
@@ -406,6 +467,7 @@ function App() {
     try {
       const imported = decodeSave(saveText)
       setSave(imported)
+      setOpponentPreviewId(imported.opponentId)
       setSaveNotice('Save imported successfully.')
       setSaveText('')
     } catch (error) {
@@ -440,6 +502,7 @@ function App() {
     resetSave()
     const fresh = createDefaultSave()
     setSave(fresh)
+    setOpponentPreviewId(fresh.opponentId)
     setThoughts([])
     gameRef.current = new Chess()
     setPosition(gameRef.current)
@@ -480,18 +543,38 @@ function App() {
             <div className="heading-title"><span className="section-index">01</span><div><h2>TRAINING ARENA</h2><p>LIVE MATCH SIMULATION</p></div></div>
             <span className={`live-badge ${mode === 'human' ? 'testing' : ''}`}><i /> {mode === 'human' ? 'TEST' : 'LIVE'}</span>
           </div>
-          <div className="board-meta"><span><span className="tiny-dot green" /> {clockLabel}</span><span>PLY <b>{turnCount.toString().padStart(3, '0')}</b></span></div>
-          <ChessBoard fen={fen} selected={selected} targets={targets} lastMove={lastMove} flipped={mode === 'human' && humanColor === 'b'} onSquareClick={handleSquareClick} />
-          <div className="move-action-wrap">
-            <button className="next-move-button" onClick={advanceOneMove} disabled={humanTurn || matchComplete} aria-label={nextMoveLabel}>
-              <span className="next-move-icon"><MousePointerClick size={23} /></span>
-              <span className="next-move-copy"><b>{matchComplete ? 'MATCH COMPLETE' : nextMoveLabel}</b><small>
-                {humanTurn ? 'MAKE YOUR MOVE ON THE BOARD' : save.autoPlayLevel > 0 && mode === 'idle'
-                  ? `AUTO-PRESS ACTIVE · ${autoPlayIntervals[save.autoPlayLevel]} SECOND INTERVAL`
-                  : mode === 'human' ? 'BOT WILL PLAY ONE MOVE' : 'ONE MOVE PER PRESS · SLOW TRAINING MODE'}
-              </small></span>
-              <Play size={21} fill="currentColor" />
-            </button>
+          <div className="arena-main-grid">
+            <div className="arena-board-column">
+              <div className="board-meta"><span><span className="tiny-dot green" /> {clockLabel}</span><span>PLY <b>{turnCount.toString().padStart(3, '0')}</b></span></div>
+              <ChessBoard fen={fen} selected={selected} targets={targets} lastMove={lastMove} flipped={mode === 'human' && humanColor === 'b'} onSquareClick={handleSquareClick} />
+            </div>
+            <aside className="arena-side-column">
+              <div className="move-action-wrap">
+                <button className="next-move-button" onClick={() => advanceOneMove('manual')} disabled={humanTurn || matchComplete} aria-label={nextMoveLabel}>
+                  <span className="next-move-icon"><MousePointerClick size={23} /></span>
+                  <span className="next-move-copy"><b>{matchComplete ? 'MATCH COMPLETE' : nextMoveLabel}</b><small>
+                    {humanTurn ? 'MAKE YOUR MOVE ON THE BOARD' : save.autoPlayLevel > 0 && mode === 'idle'
+                      ? `AUTO-PRESS · ${autoPlayIntervals[save.autoPlayLevel]} SEC · MANUAL PRESS EARNS +1 CC`
+                      : mode === 'human' ? 'BOT MOVE · EARN +1 CC PER PRESS' : 'ONE MOVE PER PRESS · EARN +1 CC'}
+                  </small></span>
+                  <Play size={21} fill="currentColor" />
+                </button>
+                {moveRewardCount > 0 && <span key={moveRewardCount} className="move-reward-pop" role="status" aria-live="polite">+1 CC <Sparkles size={14} /></span>}
+              </div>
+              <div className="game-guide-card">
+                <div className="guide-kicker"><Bot size={14} /> ROBOCHESS TYCOON</div>
+                <h3>BUILD A BETTER BOT</h3>
+                <p>Train a chess robot, tune its priority rules, and climb the sparring ladder for bigger payouts.</p>
+                <div className="guide-divider" />
+                <b className="guide-label">HOW TO PLAY</b>
+                <ol>
+                  <li><span>01</span>Press <strong>PLAY NEXT MOVE</strong> to advance one move and earn 1 CC.</li>
+                  <li><span>02</span>Buy Logic Chips and install them in your priority stack.</li>
+                  <li><span>03</span>Unlock tougher opponents for larger match rewards.</li>
+                </ol>
+                <div className="guide-tip"><Sparkles size={13} /> Automation and offline training are upgradeable.</div>
+              </div>
+            </aside>
           </div>
           <div className="test-controls">
             {mode === 'idle' && <button className="color-toggle" onClick={() => setHumanColor((color) => color === 'w' ? 'b' : 'w')}>PLAY AS {humanColor === 'w' ? 'WHITE' : 'BLACK'} <ChevronDown size={12} /></button>}
@@ -556,7 +639,7 @@ function App() {
           </div>
           <div className="memory-card">
             <div className="memory-icon"><BatteryCharging size={20} /></div>
-            <div className="memory-copy"><b>MEMORY MODULE</b><small>CAPACITY +{save.memorySlots} PRIORITY SLOTS</small><div className="memory-bars">{Array.from({ length: 8 }, (_, index) => <i className={index < save.memorySlots ? 'filled' : ''} key={index} />)}</div></div>
+            <div className="memory-copy"><b>MEMORY MODULE · TIER {save.memorySlots - 1}</b><small>{save.memorySlots}/{memorySlotsMax} PRIORITY SLOTS</small><div className="memory-bars">{Array.from({ length: memorySlotsMax }, (_, index) => <i className={index < save.memorySlots ? 'filled' : ''} key={index} />)}</div></div>
             <span className="memory-level">MK.{save.memorySlots - 1}</span>
           </div>
           <div className="board-tip"><CircleHelp size={13} /><span>Rules trigger in order. A chip only fires when its move is legal; otherwise the next rule gets a turn.</span></div>
@@ -570,13 +653,26 @@ function App() {
           <div className="opponent-picker">
             <div className="subsection-title"><span>SPARRING OPPONENT</span><span className="tiny-dot amber" /> <small>SELECT TIER</small></div>
             <div className="opponent-select-wrap">
-              <span className="opponent-select-icon" style={{ color: activeOpponent.color }}>◈</span>
-              <select value={opponentId} onChange={(event) => changeOpponent(event.target.value)} aria-label="Sparring opponent">
-                {opponents.map((opponent) => <option value={opponent.id} key={opponent.id}>LVL {opponent.level} · {opponent.name}</option>)}
+              <span className="opponent-select-icon" style={{ color: previewOpponent.color }}>◈</span>
+              <select value={opponentPreviewId} onChange={(event) => setOpponentPreviewId(event.target.value)} aria-label="Sparring opponent">
+                {opponents.map((opponent) => <option value={opponent.id} key={opponent.id}>
+                  LVL {opponent.level} · {opponent.name}{save.unlockedOpponents.includes(opponent.id) ? '' : ` · LOCKED · ${formatNumber(opponent.unlockCost)} CC`}
+                </option>)}
               </select>
               <ChevronDown size={15} />
             </div>
-            <div className="opponent-detail"><span>{activeOpponent.style}</span><b>WIN PAYOUT <strong>{activeOpponent.payout} CC</strong></b></div>
+            <div className="opponent-detail"><span>{previewOpponent.style}</span><b>WIN PAYOUT <strong>{previewOpponent.payout} CC</strong></b></div>
+            <div className="opponent-unlock-row">
+              <span>{previewOpponentUnlocked ? previewOpponent.id === opponentId ? 'CURRENT TRAINING BOT' : 'BOT OWNED' : 'LOCKED SPARRING BOT'}</span>
+              <button
+                disabled={previewOpponentUnlocked ? previewOpponent.id === opponentId : save.credits < previewOpponent.unlockCost}
+                onClick={unlockOrSelectOpponent}
+              >
+                {previewOpponentUnlocked
+                  ? previewOpponent.id === opponentId ? 'ACTIVE' : 'SELECT BOT'
+                  : `UNLOCK · ${formatNumber(previewOpponent.unlockCost)} CC`}
+              </button>
+            </div>
           </div>
 
           <div className="shop-tabs">
@@ -585,22 +681,31 @@ function App() {
           </div>
           {activeTab === 'shop' ? (
             <div className="chip-shop-list">
-              <div className="subsection-title shop-category"><span>BASIC INSTINCTS</span><i>01</i></div>
-              {sortedChips.slice(0, 4).map((chip) => <ChipCard key={chip.id} chip={chip} owned={selectedChip.has(chip.id)} active={save.activeRules.includes(chip.id)} credits={save.credits} onBuy={() => buyChip(chip.id)} onActivate={() => addRule(chip.id)} />)}
-              <div className="subsection-title shop-category"><span>TACTICAL CHIPS</span><i>02</i></div>
-              {sortedChips.slice(4, 8).map((chip) => <ChipCard key={chip.id} chip={chip} owned={selectedChip.has(chip.id)} active={save.activeRules.includes(chip.id)} credits={save.credits} onBuy={() => buyChip(chip.id)} onActivate={() => addRule(chip.id)} />)}
-              <div className="subsection-title shop-category"><span>OPENING & CHAOS</span><i>03</i></div>
-              {sortedChips.slice(8).map((chip) => <ChipCard key={chip.id} chip={chip} owned={selectedChip.has(chip.id)} active={save.activeRules.includes(chip.id)} credits={save.credits} onBuy={() => buyChip(chip.id)} onActivate={() => addRule(chip.id)} />)}
+              {chipCategories.map((category, index) => (
+                <div className="chip-tier-group" key={category}>
+                  <div className="subsection-title shop-category"><span>{category}</span><i>0{index + 1}</i></div>
+                  {sortedChips.filter((chip) => chip.category === category).map((chip) => (
+                    <ChipCard key={chip.id} chip={chip} owned={selectedChip.has(chip.id)} active={save.activeRules.includes(chip.id)} credits={save.credits} onBuy={() => buyChip(chip.id)} onActivate={() => addRule(chip.id)} />
+                  ))}
+                </div>
+              ))}
               <div className="subsection-title shop-category hardware-title"><span>HARDWARE UPGRADES</span><i>HW</i></div>
               <div className="hardware-card">
-                <div className="hardware-icon"><Layers3 size={17} /></div><div className="hardware-copy"><b>EXPAND MEMORY</b><small>+1 PRIORITY SLOT · MAX 8</small></div>
-                <button disabled={save.memorySlots >= 8 || save.credits < 220 * (save.memorySlots - 1)} onClick={upgradeMemory}>{save.memorySlots >= 8 ? 'MAX' : <><Plus size={12} /> {220 * (save.memorySlots - 1)}</>}</button>
+                <div className="hardware-icon"><Layers3 size={17} /></div><div className="hardware-copy"><b>MEMORY EXPANSION · MK.{save.memorySlots - 1}</b><small>+1 RULE SLOT · {save.memorySlots}/{memorySlotsMax} CAPACITY</small></div>
+                <button disabled={save.memorySlots >= memorySlotsMax || save.credits < memorySlotCost(save.memorySlots)} onClick={upgradeMemory}>{save.memorySlots >= memorySlotsMax ? 'MAX' : <><Plus size={12} /> {formatNumber(memorySlotCost(save.memorySlots))}</>}</button>
               </div>
               <div className="hardware-card autoplay-card">
                 <div className="hardware-icon"><Timer size={17} /></div>
                 <div className="hardware-copy"><b>AUTO-PRESS RELAY · MK.{save.autoPlayLevel}</b><small>{save.autoPlayLevel === 0 ? 'UNLOCKS ONE MOVE EVERY 12 SEC' : save.autoPlayLevel >= 4 ? 'MAX OUTPUT · 1 MOVE EVERY 3 SEC' : `ONE MOVE EVERY ${autoPlayIntervals[save.autoPlayLevel]} SEC`}</small></div>
                 <button disabled={save.autoPlayLevel >= 4 || save.credits < autoPlayCosts[save.autoPlayLevel]} onClick={upgradeAutoPlay}>
-                  {save.autoPlayLevel >= 4 ? 'MAX' : <><Plus size={12} /> {autoPlayCosts[save.autoPlayLevel]}</>}
+                  {save.autoPlayLevel >= 4 ? 'MAX' : <><Plus size={12} /> {formatNumber(autoPlayCosts[save.autoPlayLevel])}</>}
+                </button>
+              </div>
+              <div className="hardware-card yield-core-card">
+                <div className="hardware-icon"><Sparkles size={17} /></div>
+                <div className="hardware-copy"><b>COMPUTE YIELD CORE · MK.{save.yieldCoreLevel}</b><small>{Math.round((yieldCoreMultipliers[save.yieldCoreLevel] - 1) * 100)}% BONUS MATCH PAYOUTS</small></div>
+                <button disabled={save.yieldCoreLevel >= yieldCoreCosts.length || save.credits < yieldCoreCosts[save.yieldCoreLevel]} onClick={upgradeYieldCore}>
+                  {save.yieldCoreLevel >= yieldCoreCosts.length ? 'MAX' : <><Plus size={12} /> {formatNumber(yieldCoreCosts[save.yieldCoreLevel])}</>}
                 </button>
               </div>
               <div className="autoplay-footnote">

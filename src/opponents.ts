@@ -6,15 +6,16 @@ export interface Opponent {
   name: string
   style: string
   payout: number
+  unlockCost: number
   color: string
 }
 
 export const opponents: Opponent[] = [
-  { id: 'random', level: 1, name: 'Random Toaster', style: 'Unfiltered chaos', payout: 36, color: '#a5b4fc' },
-  { id: 'pawn', level: 2, name: 'Pawn Pusher', style: 'Forward is a strategy', payout: 58, color: '#ffb000' },
-  { id: 'greedy', level: 3, name: 'Greedy Capturer', style: 'Material first', payout: 86, color: '#ff7676' },
-  { id: 'italian', level: 4, name: 'Italian Club Bot', style: 'Old-school development', payout: 128, color: '#71d5ff' },
-  { id: 'tactical', level: 5, name: 'Tactical Menace', style: 'Checks. Captures. Pressure.', payout: 185, color: '#39ff14' },
+  { id: 'random', level: 1, name: 'Random Toaster', style: 'Unfiltered chaos', payout: 36, unlockCost: 0, color: '#a5b4fc' },
+  { id: 'pawn', level: 2, name: 'Pawn Pusher', style: 'Forward is a strategy', payout: 100, unlockCost: 350, color: '#ffb000' },
+  { id: 'greedy', level: 3, name: 'Greedy Capturer', style: 'Material first', payout: 280, unlockCost: 1800, color: '#ff7676' },
+  { id: 'italian', level: 4, name: 'Italian Club Bot', style: 'Old-school development', payout: 800, unlockCost: 9000, color: '#71d5ff' },
+  { id: 'tactical', level: 5, name: 'Tactical Menace', style: 'Checks. Captures. Pressure.', payout: 2400, unlockCost: 45000, color: '#39ff14' },
 ]
 
 const pieceValue: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 }

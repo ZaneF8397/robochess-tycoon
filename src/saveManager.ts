@@ -9,7 +9,9 @@ export function createDefaultSave(): SaveData {
     credits: 160,
     memorySlots: 2,
     autoPlayLevel: 0,
+    yieldCoreLevel: 0,
     opponentId: 'random',
+    unlockedOpponents: ['random'],
     unlockedChips: [],
     activeRules: [],
     stats: { wins: 0, draws: 0, losses: 0 },
@@ -27,11 +29,21 @@ function validateSave(value: unknown): SaveData {
       !data.stats || !Array.isArray(data.matches)) {
     throw new Error('Save data is incomplete or from an unsupported version.')
   }
+  const unlockedOpponents = Array.isArray(data.unlockedOpponents)
+    ? data.unlockedOpponents.filter((id): id is string => typeof id === 'string')
+    : ['random', typeof data.opponentId === 'string' ? data.opponentId : 'random']
+  if (!unlockedOpponents.includes('random')) unlockedOpponents.push('random')
+  const opponentId = typeof data.opponentId === 'string' && unlockedOpponents.includes(data.opponentId)
+    ? data.opponentId
+    : 'random'
   return {
     ...createDefaultSave(),
     ...data,
+    memorySlots: Math.max(2, Math.min(12, Math.floor(Number(data.memorySlots) || 2))),
     autoPlayLevel: Math.max(0, Math.min(4, Math.floor(Number(data.autoPlayLevel) || 0))),
-    opponentId: typeof data.opponentId === 'string' ? data.opponentId : 'random',
+    yieldCoreLevel: Math.max(0, Math.min(5, Math.floor(Number(data.yieldCoreLevel) || 0))),
+    opponentId,
+    unlockedOpponents,
     stats: {
       wins: Number(data.stats.wins) || 0,
       draws: Number(data.stats.draws) || 0,

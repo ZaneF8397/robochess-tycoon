@@ -33,7 +33,9 @@ export interface SaveData {
   credits: number
   memorySlots: number
   autoPlayLevel: number
+  yieldCoreLevel: number
   opponentId: string
+  unlockedOpponents: string[]
   unlockedChips: string[]
   activeRules: string[]
   stats: GameStats
